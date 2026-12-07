@@ -13,8 +13,9 @@ CREATE TABLE producto (
     producto VARCHAR(50) NOT NULL,
     plataforma VARCHAR(50) NOT NULL,
     desarrollador VARCHAR(50) NOT NULL,
-    stock INT NOT NULL DEFAULT 0,
-    precio DOUBLE NOT NULL
+    stock INT NOT NULL DEFAULT 0 CHECK (stock >= 0),
+    precio DOUBLE NOT NULL CHECK (precio > 0),
+    activo BOOLEAN NOT NULL DEFAULT TRUE
 );
 
 CREATE TABLE factura (
@@ -28,7 +29,7 @@ CREATE TABLE factura (
 CREATE TABLE detalles_factura (
     id_detalles_factura INT AUTO_INCREMENT PRIMARY KEY,
     id_producto INT NOT NULL,
-    cantidad INT NOT NULL,
+    cantidad INT NOT NULL CHECK (cantidad > 0),
     precio_unitario DOUBLE NOT NULL,
     id_factura INT NOT NULL,
     FOREIGN KEY (id_producto) REFERENCES producto(id_producto),

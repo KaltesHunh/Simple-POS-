@@ -1,14 +1,18 @@
 package View;
 
 import Controller.InventarioController;
+import Controller.UsuarioController;
 import Controller.VentaController;
 import Model.Factura;
 import Model.Producto;
 import Model.Usuario;
 
 import javax.swing.*;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
 import javax.swing.table.DefaultTableModel;
 import java.awt.*;
+import java.util.ArrayList;
 import java.util.List;
 
 public class AdminView extends JFrame {
@@ -16,15 +20,18 @@ public class AdminView extends JFrame {
     private final Usuario adminActual;
     private final InventarioController inventarioController;
     private final VentaController ventaController;
+    private final UsuarioController usuarioController;
 
     // Componentes Inventario
     private final DefaultTableModel modeloInventario;
     private final JTable tablaInventario;
+    private final JTextField txtBuscarInv = new JTextField();
     private final JTextField txtTitulo = new JTextField(14);
     private final JTextField txtPlataforma = new JTextField(10);
     private final JTextField txtDesarrollador = new JTextField(12);
     private final JTextField txtStock = new JTextField(6);
     private final JTextField txtPrecio = new JTextField(8);
+    private List<Producto> listaProductos = new ArrayList<>();
     private int idSeleccionado = -1;
 
     // Componentes Reportes
@@ -34,13 +41,23 @@ public class AdminView extends JFrame {
     private final JTextField txtFechaFin = new JTextField(10);
     private final JLabel lblTotalReportes = new JLabel("Total vendido en el periodo: $0.00");
 
+    // Componentes Usuarios
+    private final DefaultTableModel modeloUsuarios;
+    private final JTable tablaUsuarios;
+    private final JTextField txtUsuarioForm = new JTextField(14);
+    private final JPasswordField txtContraseniaForm = new JPasswordField(14);
+    private final JCheckBox chkAdminForm = new JCheckBox("Administrador");
+    private List<Usuario> listaUsuarios = new ArrayList<>();
+    private int idUsuarioSeleccionado = -1;
+
     public AdminView(Usuario admin) {
         this.adminActual = admin;
         this.inventarioController = new InventarioController();
         this.ventaController = new VentaController();
+        this.usuarioController = new UsuarioController();
 
         setTitle("Panel Administrador - " + admin.getUsuario());
-        setSize(950, 560);
+        setSize(980, 580);
         setDefaultCloseOperation(EXIT_ON_CLOSE);
         setLocationRelativeTo(null);
 
@@ -70,6 +87,16 @@ public class AdminView extends JFrame {
         // ==================== PESTAÑA 1: INVENTARIO ====================
         JPanel panelInv = new JPanel(new BorderLayout(8, 8));
         panelInv.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
+
+        JPanel panelBusqInv = new JPanel(new BorderLayout(5, 0));
+        panelBusqInv.add(new JLabel("Buscar (título/plataforma/desarrollador):"), BorderLayout.WEST);
+        txtBuscarInv.getDocument().addDocumentListener(new DocumentListener() {
+            @Override public void insertUpdate(DocumentEvent e) { filtrarInventario(); }
+            @Override public void removeUpdate(DocumentEvent e) { filtrarInventario(); }
+            @Override public void changedUpdate(DocumentEvent e) { filtrarInventario(); }
+        });
+        panelBusqInv.add(txtBuscarInv, BorderLayout.CENTER);
+        panelInv.add(panelBusqInv, BorderLayout.NORTH);
 
         modeloInventario = new DefaultTableModel(new String[]{"ID", "Título", "Plataforma", "Desarrollador", "Stock", "Precio"}, 0) {
             @Override public boolean isCellEditable(int r, int c) { return false; }
@@ -139,23 +166,75 @@ public class AdminView extends JFrame {
 
         tabs.addTab("Reporte de Ventas", panelRep);
 
+        // ==================== PESTAÑA 3: USUARIOS ====================
+        JPanel panelUsr = new JPanel(new BorderLayout(8, 8));
+        panelUsr.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
+
+        modeloUsuarios = new DefaultTableModel(new String[]{"ID", "Usuario", "Rol"}, 0) {
+            @Override public boolean isCellEditable(int r, int c) { return false; }
+        };
+        tablaUsuarios = new JTable(modeloUsuarios);
+        tablaUsuarios.getSelectionModel().addListSelectionListener(e -> cargarUsuarioSeleccionado());
+        panelUsr.add(new JScrollPane(tablaUsuarios), BorderLayout.CENTER);
+
+        JPanel panelFormUsr = new JPanel(new GridLayout(2, 1, 5, 5));
+        JPanel camposUsr = new JPanel(new FlowLayout(FlowLayout.LEFT));
+        camposUsr.add(new JLabel("Usuario:")); camposUsr.add(txtUsuarioForm);
+        camposUsr.add(new JLabel("Contraseña (dejar vacío para conservar al editar):")); camposUsr.add(txtContraseniaForm);
+        camposUsr.add(chkAdminForm);
+
+        JPanel botonesUsr = new JPanel(new FlowLayout(FlowLayout.RIGHT));
+        JButton btnAgregarUsr = new JButton("Agregar");
+        btnAgregarUsr.addActionListener(e -> agregarUsuario());
+        JButton btnEditarUsr = new JButton("Actualizar");
+        btnEditarUsr.addActionListener(e -> actualizarUsuario());
+        JButton btnEliminarUsr = new JButton("Eliminar");
+        btnEliminarUsr.addActionListener(e -> eliminarUsuario());
+        JButton btnLimpiarUsr = new JButton("Limpiar");
+        btnLimpiarUsr.addActionListener(e -> limpiarFormularioUsuario());
+
+        botonesUsr.add(btnAgregarUsr);
+        botonesUsr.add(btnEditarUsr);
+        botonesUsr.add(btnEliminarUsr);
+        botonesUsr.add(btnLimpiarUsr);
+
+        panelFormUsr.add(camposUsr);
+        panelFormUsr.add(botonesUsr);
+        panelUsr.add(panelFormUsr, BorderLayout.SOUTH);
+
+        tabs.addTab("Gestión de Usuarios", panelUsr);
+
         add(tabs, BorderLayout.CENTER);
 
         cargarTablaInventario();
         buscarVentas();
+        cargarTablaUsuarios();
     }
+
+    // ==================== LÓGICA INVENTARIO ====================
 
     private void cargarTablaInventario() {
         try {
-            List<Producto> productos = inventarioController.obtenerProductos();
-            modeloInventario.setRowCount(0);
-            for (Producto p : productos) {
+            listaProductos = inventarioController.obtenerProductos();
+            filtrarInventario();
+        } catch (Exception ex) {
+            JOptionPane.showMessageDialog(this, "Error al cargar inventario: " + ex.getMessage());
+        }
+    }
+
+    private void filtrarInventario() {
+        String filtro = txtBuscarInv.getText().trim().toLowerCase();
+        modeloInventario.setRowCount(0);
+        for (Producto p : listaProductos) {
+            boolean coincide = filtro.isEmpty()
+                    || p.getTitulo().toLowerCase().contains(filtro)
+                    || p.getPlataforma().toLowerCase().contains(filtro)
+                    || p.getDesarrollador().toLowerCase().contains(filtro);
+            if (coincide) {
                 modeloInventario.addRow(new Object[]{
                         p.getIdProducto(), p.getTitulo(), p.getPlataforma(), p.getDesarrollador(), p.getStock(), p.getPrecio()
                 });
             }
-        } catch (Exception ex) {
-            JOptionPane.showMessageDialog(this, "Error al cargar inventario: " + ex.getMessage());
         }
     }
 
@@ -207,6 +286,21 @@ public class AdminView extends JFrame {
     }
 
     private void eliminarProducto() {
+        if (idSeleccionado <= 0) {
+            JOptionPane.showMessageDialog(this, "Selecciona un producto de la tabla para eliminar.");
+            return;
+        }
+        int confirmacion = JOptionPane.showConfirmDialog(
+                this,
+                "¿Seguro que deseas eliminar el videojuego \"" + txtTitulo.getText().trim() + "\"?",
+                "Confirmar eliminación",
+                JOptionPane.YES_NO_OPTION,
+                JOptionPane.WARNING_MESSAGE
+        );
+        if (confirmacion != JOptionPane.YES_OPTION) {
+            return;
+        }
+
         try {
             inventarioController.borrarProducto(idSeleccionado);
             limpiarFormulario();
@@ -226,6 +320,8 @@ public class AdminView extends JFrame {
         txtPrecio.setText("");
         tablaInventario.clearSelection();
     }
+
+    // ==================== LÓGICA REPORTES ====================
 
     private void buscarVentas() {
         try {
@@ -262,5 +358,100 @@ public class AdminView extends JFrame {
         } catch (Exception ex) {
             JOptionPane.showMessageDialog(this, "Error al consultar detalles: " + ex.getMessage());
         }
+    }
+
+    // ==================== LÓGICA USUARIOS ====================
+
+    private void cargarTablaUsuarios() {
+        try {
+            listaUsuarios = usuarioController.obtenerUsuarios();
+            modeloUsuarios.setRowCount(0);
+            for (Usuario u : listaUsuarios) {
+                modeloUsuarios.addRow(new Object[]{
+                        u.getIdUsuario(),
+                        u.getUsuario(),
+                        u.isAdministrador() ? "Administrador" : "Cajero"
+                });
+            }
+        } catch (Exception ex) {
+            JOptionPane.showMessageDialog(this, "Error al cargar usuarios: " + ex.getMessage());
+        }
+    }
+
+    private void cargarUsuarioSeleccionado() {
+        int fila = tablaUsuarios.getSelectedRow();
+        if (fila >= 0 && fila < listaUsuarios.size()) {
+            Usuario u = listaUsuarios.get(fila);
+            idUsuarioSeleccionado = u.getIdUsuario();
+            txtUsuarioForm.setText(u.getUsuario());
+            txtContraseniaForm.setText("");
+            chkAdminForm.setSelected(u.isAdministrador());
+        }
+    }
+
+    private void agregarUsuario() {
+        try {
+            String pass = new String(txtContraseniaForm.getPassword());
+            usuarioController.registrarUsuario(txtUsuarioForm.getText(), pass, chkAdminForm.isSelected());
+            limpiarFormularioUsuario();
+            cargarTablaUsuarios();
+            JOptionPane.showMessageDialog(this, "Usuario agregado.");
+        } catch (Exception ex) {
+            JOptionPane.showMessageDialog(this, "Error: " + ex.getMessage());
+        }
+    }
+
+    private void actualizarUsuario() {
+        try {
+            String pass = new String(txtContraseniaForm.getPassword());
+            if (pass.trim().isEmpty()) {
+                for (Usuario u : listaUsuarios) {
+                    if (u.getIdUsuario() == idUsuarioSeleccionado) {
+                        pass = u.getContrasenia();
+                        break;
+                    }
+                }
+            }
+            usuarioController.modificarUsuario(idUsuarioSeleccionado, txtUsuarioForm.getText(), pass, chkAdminForm.isSelected());
+            limpiarFormularioUsuario();
+            cargarTablaUsuarios();
+            JOptionPane.showMessageDialog(this, "Usuario actualizado.");
+        } catch (Exception ex) {
+            JOptionPane.showMessageDialog(this, "Error: " + ex.getMessage());
+        }
+    }
+
+    private void eliminarUsuario() {
+        if (idUsuarioSeleccionado <= 0) {
+            JOptionPane.showMessageDialog(this, "Selecciona un usuario de la tabla para eliminar.");
+            return;
+        }
+        int confirmacion = JOptionPane.showConfirmDialog(
+                this,
+                "¿Seguro que deseas eliminar al usuario \"" + txtUsuarioForm.getText().trim() + "\"?",
+                "Confirmar eliminación",
+                JOptionPane.YES_NO_OPTION,
+                JOptionPane.WARNING_MESSAGE
+        );
+        if (confirmacion != JOptionPane.YES_OPTION) {
+            return;
+        }
+
+        try {
+            usuarioController.borrarUsuario(idUsuarioSeleccionado, adminActual.getIdUsuario());
+            limpiarFormularioUsuario();
+            cargarTablaUsuarios();
+            JOptionPane.showMessageDialog(this, "Usuario eliminado.");
+        } catch (Exception ex) {
+            JOptionPane.showMessageDialog(this, "Error: " + ex.getMessage());
+        }
+    }
+
+    private void limpiarFormularioUsuario() {
+        idUsuarioSeleccionado = -1;
+        txtUsuarioForm.setText("");
+        txtContraseniaForm.setText("");
+        chkAdminForm.setSelected(false);
+        tablaUsuarios.clearSelection();
     }
 }

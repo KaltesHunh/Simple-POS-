@@ -12,9 +12,34 @@ import java.util.*;
 public class Actions {
     Connection connection;
 
-    public Actions(){
+    public Actions() {
         this.connection = Connection.getInstance();
     }
+
+    // ==================== TRANSACCIONES ====================
+
+    public void iniciarTransaccion() throws SQLException {
+        connection.getConnection().setAutoCommit(false);
+    }
+
+    public void confirmarTransaccion() throws SQLException {
+        java.sql.Connection conn = connection.getConnection();
+        conn.commit();
+        conn.setAutoCommit(true);
+    }
+
+    public void revertirTransaccion() {
+        try {
+            java.sql.Connection conn = connection.getConnection();
+            if (conn != null && !conn.isClosed()) {
+                conn.rollback();
+                conn.setAutoCommit(true);
+            }
+        } catch (SQLException ignored) {
+        }
+    }
+
+    // ==================== CREATE ====================
 
     public void crearUsuario(String usuario, String contrasenia, boolean administrador) throws SQLException {
         try (PreparedStatement stmt = connection.Query(
@@ -26,7 +51,7 @@ public class Actions {
 
     public void crearProducto(String producto, String plataforma, String desarrollador, int stock, double precio) throws SQLException {
         try (PreparedStatement stmt = connection.Query(
-                "INSERT INTO producto (producto, plataforma, desarrollador, stock, precio) VALUES (?, ?, ?, ?, ?)",
+                "INSERT INTO producto (producto, plataforma, desarrollador, stock, precio, activo) VALUES (?, ?, ?, ?, ?, TRUE)",
                 producto, plataforma, desarrollador, stock, precio)) {
             stmt.executeUpdate();
         }
@@ -54,6 +79,7 @@ public class Actions {
     }
 
     // ==================== READ ====================
+
     public Usuario buscarUsuarioLogin(String nombreUsuario, String contrasenia) throws SQLException {
         try (PreparedStatement stmt = connection.Query(
                 "SELECT id_usuario, usuario, contrasenia, administrador FROM usuario WHERE usuario = ? AND contrasenia = ?",
@@ -89,20 +115,47 @@ public class Actions {
 
     public List<Producto> leerProductos() throws SQLException {
         List<Producto> lista = new ArrayList<>();
-        try (PreparedStatement stmt = connection.Query("SELECT * FROM producto");
+        try (PreparedStatement stmt = connection.Query("SELECT * FROM producto WHERE activo = TRUE");
              ResultSet rs = stmt.executeQuery()) {
             while (rs.next()) {
-                lista.add(new Producto(
-                        rs.getInt("id_producto"),
-                        rs.getString("producto"),
-                        rs.getString("plataforma"),
-                        rs.getString("desarrollador"),
-                        rs.getInt("stock"),
-                        rs.getDouble("precio")
-                ));
+                lista.add(mapearProducto(rs));
             }
         }
         return lista;
+    }
+
+    public List<Producto> leerTodosLosProductos() throws SQLException {
+        List<Producto> lista = new ArrayList<>();
+        try (PreparedStatement stmt = connection.Query("SELECT * FROM producto");
+             ResultSet rs = stmt.executeQuery()) {
+            while (rs.next()) {
+                lista.add(mapearProducto(rs));
+            }
+        }
+        return lista;
+    }
+
+    public int obtenerStockBloqueado(int idProducto) throws SQLException {
+        try (PreparedStatement stmt = connection.Query(
+                "SELECT stock FROM producto WHERE id_producto = ? AND activo = TRUE FOR UPDATE",
+                idProducto);
+             ResultSet rs = stmt.executeQuery()) {
+            if (rs.next()) {
+                return rs.getInt("stock");
+            }
+            return -1;
+        }
+    }
+
+    private Producto mapearProducto(ResultSet rs) throws SQLException {
+        return new Producto(
+                rs.getInt("id_producto"),
+                rs.getString("producto"),
+                rs.getString("plataforma"),
+                rs.getString("desarrollador"),
+                rs.getInt("stock"),
+                rs.getDouble("precio")
+        );
     }
 
     public List<Factura> leerFacturas() throws SQLException {
@@ -133,7 +186,7 @@ public class Actions {
                         rs.getInt("cantidad"),
                         rs.getDouble("precio_unitario"),
                         rs.getInt("id_factura")
-                ) );
+                ));
             }
         }
         return lista;
@@ -184,7 +237,7 @@ public class Actions {
 
     public void eliminarProducto(int idProducto) throws SQLException {
         try (PreparedStatement stmt = connection.Query(
-                "DELETE FROM producto WHERE id_producto = ?", idProducto)) {
+                "UPDATE producto SET activo = FALSE WHERE id_producto = ?", idProducto)) {
             stmt.executeUpdate();
         }
     }

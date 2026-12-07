@@ -7,10 +7,13 @@ import Model.Producto;
 import Model.Usuario;
 
 import javax.swing.*;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
 import javax.swing.table.DefaultTableModel;
 import java.awt.*;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 public class POSView extends JFrame {
 
@@ -23,12 +26,14 @@ public class POSView extends JFrame {
     private final JTable tablaCatalogo;
     private final JTable tablaCarrito;
 
+    private final JTextField txtBuscar;
     private final JSpinner spnCantidad;
     private final JLabel lblSubtotal;
     private final JLabel lblIva;
     private final JLabel lblTotal;
 
     private List<Producto> listaProductos = new ArrayList<>();
+    private final List<Producto> productosFiltrados = new ArrayList<>();
     private final List<DetallesFactura> carrito = new ArrayList<>();
     private final List<String> nombresCarrito = new ArrayList<>();
 
@@ -38,7 +43,7 @@ public class POSView extends JFrame {
         this.ventaController = new VentaController();
 
         setTitle("Caja POS - Usuario: " + usuario.getUsuario());
-        setSize(950, 560);
+        setSize(980, 580);
         setDefaultCloseOperation(EXIT_ON_CLOSE);
         setLocationRelativeTo(null);
 
@@ -73,6 +78,17 @@ public class POSView extends JFrame {
         // --- IZQUIERDA: CATÁLOGO ---
         JPanel panelIzq = new JPanel(new BorderLayout(5, 5));
         panelIzq.setBorder(BorderFactory.createTitledBorder("Catálogo Disponible"));
+
+        JPanel panelBusqueda = new JPanel(new BorderLayout(5, 0));
+        panelBusqueda.add(new JLabel("Buscar (título/plataforma):"), BorderLayout.WEST);
+        txtBuscar = new JTextField();
+        txtBuscar.getDocument().addDocumentListener(new DocumentListener() {
+            @Override public void insertUpdate(DocumentEvent e) { filtrarCatalogo(); }
+            @Override public void removeUpdate(DocumentEvent e) { filtrarCatalogo(); }
+            @Override public void changedUpdate(DocumentEvent e) { filtrarCatalogo(); }
+        });
+        panelBusqueda.add(txtBuscar, BorderLayout.CENTER);
+        panelIzq.add(panelBusqueda, BorderLayout.NORTH);
 
         modeloCatalogo = new DefaultTableModel(new String[]{"ID", "Título", "Plataforma", "Stock", "Precio"}, 0) {
             @Override public boolean isCellEditable(int r, int c) { return false; }
@@ -114,10 +130,14 @@ public class POSView extends JFrame {
         JButton btnQuitar = new JButton("Quitar");
         btnQuitar.addActionListener(e -> quitarDelCarrito());
 
+        JButton btnVaciar = new JButton("Vaciar");
+        btnVaciar.addActionListener(e -> vaciarCarrito());
+
         JButton btnCobrar = new JButton("Cobrar Venta");
         btnCobrar.addActionListener(e -> cobrarVenta());
 
         panelBotonesCarrito.add(btnQuitar);
+        panelBotonesCarrito.add(btnVaciar);
         panelBotonesCarrito.add(btnCobrar);
 
         panelCobro.add(panelTotales, BorderLayout.WEST);
@@ -134,14 +154,27 @@ public class POSView extends JFrame {
     private void cargarCatalogo() {
         try {
             listaProductos = inventarioController.obtenerProductos();
-            modeloCatalogo.setRowCount(0);
-            for (Producto p : listaProductos) {
+            filtrarCatalogo();
+        } catch (Exception ex) {
+            JOptionPane.showMessageDialog(this, "Error al cargar productos: " + ex.getMessage());
+        }
+    }
+
+    private void filtrarCatalogo() {
+        String filtro = txtBuscar.getText().trim().toLowerCase();
+        productosFiltrados.clear();
+        modeloCatalogo.setRowCount(0);
+
+        for (Producto p : listaProductos) {
+            boolean coincide = filtro.isEmpty()
+                    || p.getTitulo().toLowerCase().contains(filtro)
+                    || p.getPlataforma().toLowerCase().contains(filtro);
+            if (coincide) {
+                productosFiltrados.add(p);
                 modeloCatalogo.addRow(new Object[]{
                         p.getIdProducto(), p.getTitulo(), p.getPlataforma(), p.getStock(), String.format("$%.2f", p.getPrecio())
                 });
             }
-        } catch (Exception ex) {
-            JOptionPane.showMessageDialog(this, "Error al cargar productos: " + ex.getMessage());
         }
     }
 
@@ -152,13 +185,17 @@ public class POSView extends JFrame {
             return;
         }
 
-        Producto seleccionado = listaProductos.get(fila);
+        Producto seleccionado = productosFiltrados.get(fila);
         int cantidad = (int) spnCantidad.getValue();
 
+        int indiceExistente = -1;
         int yaEnCarrito = 0;
-        for (DetallesFactura d : carrito) {
+        for (int i = 0; i < carrito.size(); i++) {
+            DetallesFactura d = carrito.get(i);
             if (d.getIdProducto() == seleccionado.getIdProducto()) {
-                yaEnCarrito += d.getCantidad();
+                yaEnCarrito = d.getCantidad();
+                indiceExistente = i;
+                break;
             }
         }
 
@@ -167,10 +204,16 @@ public class POSView extends JFrame {
             return;
         }
 
-        DetallesFactura detalle = new DetallesFactura(0, seleccionado.getIdProducto(), cantidad, seleccionado.getPrecio(), 0);
-        carrito.add(detalle);
-        nombresCarrito.add(seleccionado.getTitulo());
+        if (indiceExistente >= 0) {
+            DetallesFactura existente = carrito.get(indiceExistente);
+            existente.setCantidad(existente.getCantidad() + cantidad);
+        } else {
+            DetallesFactura detalle = new DetallesFactura(0, seleccionado.getIdProducto(), cantidad, seleccionado.getPrecio(), 0);
+            carrito.add(detalle);
+            nombresCarrito.add(seleccionado.getTitulo());
+        }
 
+        spnCantidad.setValue(1);
         actualizarVistaCarrito();
     }
 
@@ -179,6 +222,14 @@ public class POSView extends JFrame {
         if (fila >= 0) {
             carrito.remove(fila);
             nombresCarrito.remove(fila);
+            actualizarVistaCarrito();
+        }
+    }
+
+    private void vaciarCarrito() {
+        if (!carrito.isEmpty()) {
+            carrito.clear();
+            nombresCarrito.clear();
             actualizarVistaCarrito();
         }
     }
@@ -212,7 +263,37 @@ public class POSView extends JFrame {
                 return;
             }
 
+            double total = ventaController.calcularTotal(ventaController.calcularSubtotal(carrito));
+            String entradaPago = (String) JOptionPane.showInputDialog(
+                    this,
+                    String.format("Total a pagar: $%.2f\nIngresa el monto recibido:", total),
+                    "Cobro de Venta",
+                    JOptionPane.QUESTION_MESSAGE,
+                    null,
+                    null,
+                    String.format(Locale.US, "%.2f", total)
+            );
+
+            if (entradaPago == null) {
+                return; // El usuario canceló el cobro
+            }
+
+            double pagoRecibido;
+            try {
+                pagoRecibido = Double.parseDouble(entradaPago.trim().replace(",", "."));
+            } catch (NumberFormatException nfe) {
+                JOptionPane.showMessageDialog(this, "Ingresa un monto numérico válido.", "Monto inválido", JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+
+            if (pagoRecibido + 0.001 < total) {
+                JOptionPane.showMessageDialog(this, String.format("Monto insuficiente. Faltan $%.2f", total - pagoRecibido), "Pago insuficiente", JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+
+            double cambio = Math.max(0.0, pagoRecibido - total);
             String ticket = ventaController.procesarVenta(usuarioActual.getIdUsuario(), carrito, nombresCarrito);
+            ticket += String.format("Pagado:   $%.2f%nCambio:   $%.2f%n", pagoRecibido, cambio);
 
             JTextArea areaTicket = new JTextArea(ticket);
             areaTicket.setEditable(false);

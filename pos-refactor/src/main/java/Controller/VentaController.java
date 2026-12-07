@@ -54,18 +54,43 @@ public class VentaController {
         double montoIva = total - subtotal;
         Date hoy = Date.valueOf(LocalDate.now());
 
-        int idFactura = actions.crearFactura(hoy, idUsuario, total);
-        if (idFactura <= 0) {
-            throw new SQLException("No se pudo generar el folio de la factura.");
-        }
+        int idFactura;
+        try {
+            actions.iniciarTransaccion();
 
-        for (DetallesFactura detalle : carrito) {
-            actions.crearDetalleFactura(
-                    detalle.getIdProducto(),
-                    detalle.getCantidad(),
-                    detalle.getPrecioUnitario(),
-                    idFactura
-            );
+            for (int i = 0; i < carrito.size(); i++) {
+                DetallesFactura detalle = carrito.get(i);
+                int stockActual = actions.obtenerStockBloqueado(detalle.getIdProducto());
+                String nombre = (nombresProductos != null && i < nombresProductos.size())
+                        ? nombresProductos.get(i)
+                        : "Producto #" + detalle.getIdProducto();
+
+                if (stockActual < 0) {
+                    throw new SQLException("El producto \"" + nombre + "\" ya no está disponible.");
+                }
+                if (detalle.getCantidad() <= 0 || detalle.getCantidad() > stockActual) {
+                    throw new SQLException("Stock insuficiente para \"" + nombre + "\". Disponible: " + stockActual);
+                }
+            }
+
+            idFactura = actions.crearFactura(hoy, idUsuario, total);
+            if (idFactura <= 0) {
+                throw new SQLException("No se pudo generar el folio de la factura.");
+            }
+
+            for (DetallesFactura detalle : carrito) {
+                actions.crearDetalleFactura(
+                        detalle.getIdProducto(),
+                        detalle.getCantidad(),
+                        detalle.getPrecioUnitario(),
+                        idFactura
+                );
+            }
+
+            actions.confirmarTransaccion();
+        } catch (SQLException | RuntimeException ex) {
+            actions.revertirTransaccion();
+            throw ex;
         }
 
         return generarTicket(idFactura, hoy.toString(), carrito, nombresProductos, subtotal, montoIva, total);
@@ -94,7 +119,7 @@ public class VentaController {
         }
 
         Map<Integer, String> mapaNombres = new HashMap<>();
-        for (Producto p : actions.leerProductos()) {
+        for (Producto p : actions.leerTodosLosProductos()) {
             mapaNombres.put(p.getIdProducto(), p.getTitulo());
         }
 
